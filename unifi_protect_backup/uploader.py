@@ -1,5 +1,6 @@
 # noqa: D100
 
+import asyncio
 import logging
 import pathlib
 import re
@@ -36,6 +37,7 @@ class VideoUploader:
         file_structure_format: str,
         db: aiosqlite.Connection,
         color_logging: bool,
+        upload_completions: dict[str, asyncio.Event] | None = None,
     ):
         """Init.
 
@@ -47,6 +49,7 @@ class VideoUploader:
             file_structure_format (str): format string for how to structure the uploaded files
             db (aiosqlite.Connection): Async SQlite database connection
             color_logging (bool):  Whether or not to add color to logging output
+            upload_completions (dict[str, asyncio.Event] | None): Completion signals shared by the uploader pool
 
         """
         self._protect: ProtectApiClient = protect
@@ -55,6 +58,7 @@ class VideoUploader:
         self._rclone_args: str = rclone_args
         self._file_structure_format: str = file_structure_format
         self._db: aiosqlite.Connection = db
+        self._upload_completions = upload_completions if upload_completions is not None else {}
         self.current_event = None
 
         self.base_logger = logging.getLogger(__name__)
@@ -69,11 +73,21 @@ class VideoUploader:
         """
         self.logger.info("Starting Uploader")
         while True:
+            completion = None
             try:
                 event, video = await self.upload_queue.get()
+                event_id = event.id
+                self.logger = logging.LoggerAdapter(self.base_logger, {"event": f" [{event_id}]"})
                 self.current_event = event
 
-                self.logger = logging.LoggerAdapter(self.base_logger, {"event": f" [{event.id}]"})
+                while event_id in self._upload_completions:
+                    await self._upload_completions[event_id].wait()
+                completion = self._upload_completions[event_id] = asyncio.Event()
+
+                async with self._db.execute("SELECT 1 FROM backups WHERE id = ?", (event_id,)) as cursor:
+                    if await cursor.fetchone() is not None:
+                        self.logger.debug(" Event already backed up, skipping upload")
+                        continue
 
                 self.logger.info(f"Uploading event: {event.id}")
                 self.logger.debug(
@@ -88,15 +102,18 @@ class VideoUploader:
                     await self._upload_video(video, destination, self._rclone_args)
                     await self._update_database(event, destination)
                     self.logger.debug("Uploaded")
-                except IntegrityError:
-                    self.logger.debug(f" Event {event.id} already exists in database, skipping")
+                except IntegrityError as e:
+                    self.logger.warning(f" Event {event.id} could not be recorded after upload: {e}")
                 except SubprocessException:
                     self.logger.error(f" Failed to upload file: '{destination}'")
 
-                self.current_event = None
-
             except Exception as e:
-                self.logger.error(f"Unexpected exception occurred, abandoning event {event.id}:", exc_info=e)
+                self.logger.error("Unexpected exception in uploader", exc_info=e)
+            finally:
+                self.current_event = None
+                if completion is not None:
+                    del self._upload_completions[event_id]
+                    completion.set()
 
     async def _upload_video(self, video: bytes, destination: pathlib.Path, rclone_args: str):
         """Upload video using rclone.
@@ -121,18 +138,12 @@ class VideoUploader:
         """Add the backed up event to the database along with where it was backed up to."""
         assert isinstance(event.start, datetime)
         assert isinstance(event.end, datetime)
+        remote, file_path = str(destination).split(":", 1)
         await self._db.execute(
-            "INSERT INTO events VALUES "
-            f"('{event.id}', '{event.type.value}', '{event.camera_id}',"
-            f"'{event.start.timestamp()}', '{event.end.timestamp()}')"
+            "INSERT INTO events VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
+            (event.id, event.type.value, event.camera_id, event.start.timestamp(), event.end.timestamp()),
         )
-
-        remote, file_path = str(destination).split(":")
-        await self._db.execute(
-            f"""INSERT INTO backups VALUES
-                ('{event.id}', '{remote}', '{file_path}')
-            """
-        )
+        await self._db.execute("INSERT INTO backups VALUES (?, ?, ?)", (event.id, remote, file_path))
 
         await self._db.commit()
 

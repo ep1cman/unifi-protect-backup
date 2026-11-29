@@ -288,6 +288,7 @@ class UnifiProtectBackup:
             # Create upload tasks
             #   This will upload the videos in the downloader's buffer to the rclone remotes and log it in the database
             uploaders = []
+            upload_completions: dict[str, asyncio.Event] = {}
             for _ in range(self._parallel_uploads):
                 uploader = VideoUploader(
                     self._protect,
@@ -297,6 +298,7 @@ class UnifiProtectBackup:
                     self.file_structure_format,
                     self._db,
                     self.color_logging,
+                    upload_completions=upload_completions,
                 )
                 uploaders.append(uploader)
                 tasks.append(uploader.start())
