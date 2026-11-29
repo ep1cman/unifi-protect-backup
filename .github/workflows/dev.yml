@@ -11,9 +11,11 @@ jobs:
     # The type of runner that the job will run on
     strategy:
       matrix:
-        python-versions: ["3.10", "3.11", "3.12", "3.13"]
+        python-versions: ["3.11", "3.12", "3.13"]
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      UV_PYTHON: ${{ matrix.python-versions }}
     
     steps:
       - name: Configure Git to maintain line endings
