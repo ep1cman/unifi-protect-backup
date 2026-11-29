@@ -135,7 +135,7 @@ class AppriseStreamHandler(logging.StreamHandler):
 
         # Only try notifying if there are notification servers configured
         # and the asyncio loop isn't closed (aka we are quitting)
-        if notifications.notifier.servers and not loop.is_closed():
+        if notifications.notifier and not loop.is_closed():
             notify = notifications.notifier.async_notify(
                 body=msg,
                 title=record.levelname,

@@ -212,7 +212,7 @@ class UnifiProtectBackup:
         """
         try:
             logger.info("Starting...")
-            if notifications.notifier.servers:
+            if notifications.notifier:
                 await notifications.notifier.async_notify("Starting UniFi Protect Backup")
 
             # Ensure `rclone` is installed and properly configured
