@@ -13,6 +13,8 @@ COPY dist/unifi_protect_backup-0.14.3.tar.gz sdist.tar.gz
 ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
 
 RUN \
+    echo "**** upgrade base packages ****" && \
+    apk upgrade --no-cache && \
     echo "**** install build packages ****" && \
     apk add --no-cache --virtual=build-dependencies \
     gcc \
